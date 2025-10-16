@@ -1,0 +1,84 @@
+name: Project manager (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: 'Ticket title'
+        required: true
+      description:
+        description: 'Ticket description'
+        required: false
+      tags:
+        description: 'Comma-separated tags'
+        required: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  create-ticket:
+    runs-on: ubuntu-latest
+    env:
+      GH_APP_ID: ${{ secrets.GH_APP_ID }}
+      GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f agent/requirements.txt ]; then pip install -r agent/requirements.txt; fi
+
+      - name: Write GH App private key
+        shell: bash
+        run: |
+          printf '%s' "$GH_APP_PRIVATE_KEY" > /tmp/gh_app_key.pem
+          chmod 600 /tmp/gh_app_key.pem
+
+      - name: Create installation token (GitHub App)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install PyJWT requests
+          python agent/get_installation_token.py "$GH_APP_ID" /tmp/gh_app_key.pem "$GITHUB_REPOSITORY" > /tmp/inst_token
+          echo "GITHUB_APP_TOKEN=$(cat /tmp/inst_token)" >> $GITHUB_ENV
+
+      - name: Run ProjectManager create
+        env:
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+          GITHUB_TOKEN: ${{ env.GITHUB_APP_TOKEN }}
+          OPENAI_API_KEY: ${{ env.OPENAI_API_KEY }}
+        run: |
+          python -m agent.project_create \
+            --title "${{ github.event.inputs.title }}" \
+            --description "${{ github.event.inputs.description || '' }}" \
+            --tags "${{ github.event.inputs.tags || '' }}"
+
+  create-classic-project:
+    needs: create-ticket
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ needs.create-ticket.outputs.app_token || secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f agent/requirements.txt ]; then pip install -r agent/requirements.txt; fi
+      - name: Create classic project (example)
+        run: |
+          python -m agent.create_project --name "Sandbox Project" --description "Created from workflow"

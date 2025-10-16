@@ -1,0 +1,48 @@
+name: Auth and setup
+
+on:
+  workflow_call:
+    inputs:
+      run_tests:
+        required: false
+        type: boolean
+    secrets:
+      GH_APP_PRIVATE_KEY:
+        required: true
+      GH_APP_ID:
+        required: true
+      OPENAI_API_KEY:
+        required: false
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      app_token: ${{ steps.create_token.outputs.app_token }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies (auth helper)
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f agent/requirements.txt ]; then pip install -r agent/requirements.txt; fi
+          pip install PyJWT requests
+
+      - name: Write GH App private key
+        shell: bash
+        run: |
+          printf '%s' "${{ secrets.GH_APP_PRIVATE_KEY }}" > /tmp/gh_app_key.pem
+          chmod 600 /tmp/gh_app_key.pem
+
+      - name: Create installation token (GitHub App)
+        id: create_token
+        shell: bash
+        run: |
+          python agent/get_installation_token.py "${{ secrets.GH_APP_ID }}" /tmp/gh_app_key.pem "$GITHUB_REPOSITORY" > /tmp/inst_token
+          echo "app_token=$(cat /tmp/inst_token)" >> $GITHUB_OUTPUT

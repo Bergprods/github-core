@@ -1,0 +1,51 @@
+name: Issue handler
+
+on:
+  issues:
+    types: [ labeled ]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  run-agent:
+    runs-on: ubuntu-latest
+    env:
+      GH_APP_ID: ${{ secrets.GH_APP_ID }}
+      GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f agent/requirements.txt ]; then pip install -r agent/requirements.txt; fi
+          pip install PyJWT requests
+
+      - name: Write GH App private key
+        shell: bash
+        run: |
+          printf '%s' "$GH_APP_PRIVATE_KEY" > /tmp/gh_app_key.pem
+          chmod 600 /tmp/gh_app_key.pem
+
+      - name: Create installation token (GitHub App)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install PyJWT requests
+          python agent/get_installation_token.py "$GH_APP_ID" /tmp/gh_app_key.pem "$GITHUB_REPOSITORY" > /tmp/inst_token
+          echo "GITHUB_APP_TOKEN=$(cat /tmp/inst_token)" >> $GITHUB_ENV
+
+      - name: Run agent
+        env:
+          GITHUB_TOKEN: ${{ env.GITHUB_APP_TOKEN }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+        run: |
+          python -m agent.main "$GITHUB_EVENT_PATH"

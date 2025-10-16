@@ -1,0 +1,61 @@
+name: Create Project v2
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: 'Project title'
+        required: true
+      description:
+        description: 'Short description'
+        required: false
+      owner:
+        description: 'Owner login (org/user); defaults to repo owner'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    env:
+      GH_APP_ID: ${{ secrets.GH_APP_ID }}
+      GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f agent/requirements.txt ]; then pip install -r agent/requirements.txt; fi
+          pip install PyJWT requests
+
+      - name: Write GH App private key
+        shell: bash
+        run: |
+          printf '%s' "$GH_APP_PRIVATE_KEY" > /tmp/gh_app_key.pem
+          chmod 600 /tmp/gh_app_key.pem
+
+      - name: Create installation token (GitHub App) for owner
+        run: |
+          # If owner input provided, use it; otherwise fall back to repository owner
+          OWNER="${{ github.event.inputs.owner || github.repository_owner }}"
+          echo "Resolved owner: $OWNER"
+          python agent/get_installation_token.py "$GH_APP_ID" /tmp/gh_app_key.pem "$GITHUB_REPOSITORY" "$OWNER" > /tmp/inst_token
+          echo "GITHUB_APP_TOKEN=$(cat /tmp/inst_token)" >> $GITHUB_ENV
+
+      - name: Create Project v2 (GraphQL)
+        env:
+          GITHUB_TOKEN: ${{ env.GITHUB_APP_TOKEN }}
+        run: |
+          python -m agent.create_project_v2 \
+            --title "${{ github.event.inputs.title }}" \
+            --description "${{ github.event.inputs.description || '' }}" \
+            --owner "${{ github.event.inputs.owner || '' }}"

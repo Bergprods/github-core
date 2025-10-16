@@ -1,0 +1,73 @@
+name: Create classic project
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: 'Project name'
+        required: true
+      description:
+        description: 'Project description'
+        required: false
+      private:
+        description: 'Private project (true/false)'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    env:
+      GH_APP_ID: ${{ secrets.GH_APP_ID }}
+      GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f agent/requirements.txt ]; then pip install -r agent/requirements.txt; fi
+          pip install PyJWT requests
+
+      - name: Write GH App private key
+        shell: bash
+        run: |
+          printf '%s' "$GH_APP_PRIVATE_KEY" > /tmp/gh_app_key.pem
+          chmod 600 /tmp/gh_app_key.pem
+
+      - name: Create installation token (GitHub App)
+        run: |
+          python agent/get_installation_token.py "$GH_APP_ID" /tmp/gh_app_key.pem "$GITHUB_REPOSITORY" > /tmp/inst_token
+          echo "GITHUB_APP_TOKEN=$(cat /tmp/inst_token)" >> $GITHUB_ENV
+
+      - name: Create classic project
+        env:
+          GITHUB_TOKEN: ${{ env.GITHUB_APP_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os
+          from github import Github
+          token = os.environ.get('GITHUB_TOKEN')
+          repo_full = os.environ.get('GITHUB_REPOSITORY')
+          if not token or not repo_full:
+              raise SystemExit('Missing GITHUB_TOKEN or GITHUB_REPOSITORY')
+          g = Github(token)
+          repo = g.get_repo(repo_full)
+          name = "${{ github.event.inputs.name }}"
+          desc = "${{ github.event.inputs.description || '' }}"
+          proj = repo.create_project(name=name, body=desc)
+          print('Created project:', proj.id, proj.name, proj.html_url)
+          PY
